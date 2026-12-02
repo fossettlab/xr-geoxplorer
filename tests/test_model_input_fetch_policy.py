@@ -79,6 +79,17 @@ class FetchPolicyTests(unittest.TestCase):
             self.assertEqual(stream.consumed, expected)
             self.assertTrue(stream.closed)
 
+    def test_rejects_incomplete_model_response(self) -> None:
+        stream = BytesIO(b"abc")
+        with self.assertRaises(POLICY.PolicyError) as caught:
+            POLICY.fetch_public_model(
+                "https://example.org/model.glb",
+                POLICY.PublicModelPolicy(max_bytes=4),
+                request=lambda *_: (200, {"Content-Length": "4"}, stream),
+            )
+        self.assertEqual(caught.exception.code, "content_length_mismatch")
+        self.assertTrue(stream.closed)
+
     def test_invalid_budgets_refuse_before_request(self) -> None:
         for value in [float("nan"), float("inf"), 1.5, True, -1]:
             with self.subTest(value=value):

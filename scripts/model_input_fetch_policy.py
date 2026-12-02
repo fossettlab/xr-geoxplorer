@@ -196,6 +196,12 @@ def fetch_public_model(
                 received = policy.count_received(len(chunk), None, already_received=received)
                 if status == 200:
                     payload.extend(chunk)
+        if status == 200 and declared is not None and len(payload) != declared:
+            raise PolicyError(
+                "content_length_mismatch",
+                "Model response size does not match Content-Length",
+                current,
+            )
         location = _header(response_headers, "Location")
         if status in {301, 302, 303, 307, 308}:
             redirects += 1
