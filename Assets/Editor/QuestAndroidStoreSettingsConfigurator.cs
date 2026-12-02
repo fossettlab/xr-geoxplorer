@@ -1,5 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text;
+using System.Xml;
+using GeoXEditor;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
@@ -37,9 +40,9 @@ public static class QuestAndroidStoreSettingsConfigurator
     [MenuItem("GeoXplorer/XR/Apply Reviewed Android Compatibility")]
     public static void ApplyReviewedAndroidCompatibility()
     {
+        PatchAndroidLauncher();
         SetPlayerSettingsInt(ActiveInputHandlerProperty, ActiveInputHandlingNew);
         PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.GameActivity;
-        WriteAndroidManifestTemplate();
         foreach (string path in new[] {
             "Assets/Prefabs/PlatformRoot/PlatformRoot.Quest3.prefab",
             "Assets/Prefabs/PlatformRoot/PlatformRoot.Mobile.prefab" })
@@ -177,19 +180,14 @@ public static class QuestAndroidStoreSettingsConfigurator
     private static void ValidateAndroidActivity(List<string> failures)
     {
         if (!File.Exists(AndroidManifestPath)) return; // Reported by ValidateFileContains.
-        XNamespace android = "http://schemas.android.com/apk/res/android";
-        XElement[] activities = XDocument.Load(AndroidManifestPath)
-            .Descendants("activity").ToArray();
-        Require(activities.Length == 1 &&
-            (string)activities[0].Attribute(android + "name") == "com.unity3d.player.UnityPlayerGameActivity",
-            failures, "custom manifest must contain exactly one GameActivity");
-        if (activities.Length != 1) return;
-        Require((string)activities[0].Attribute(android + "theme") == "@style/BaseUnityGameActivityTheme",
-            failures, "GameActivity must use the Unity GameActivity theme");
-        Require(activities[0].Elements("meta-data").Any(element =>
-            (string)element.Attribute(android + "name") == "android.app.lib_name" &&
-            (string)element.Attribute(android + "value") == "game"),
-            failures, "GameActivity must load the game native library");
+        try
+        {
+            QuestAndroidBuildChecks.ValidateLauncher(XDocument.Load(AndroidManifestPath));
+        }
+        catch (InvalidDataException error)
+        {
+            failures.Add(error.Message);
+        }
     }
 
     private static void ValidateOpenXRSettings(List<string> failures)
@@ -318,6 +316,7 @@ public static class QuestAndroidStoreSettingsConfigurator
         "spatialanchors_ndk",
         "**TARGETSDKVERSION**",
         "**DEFAULT_CONFIG_SETUP**",
+        "**PACKAGING**",
         "apply from: '../shared/common.gradle'"
     };
 
@@ -327,6 +326,20 @@ public static class QuestAndroidStoreSettingsConfigurator
         "google()",
         "mavenCentral()"
     };
+
+    private static void PatchAndroidLauncher()
+    {
+        XDocument manifest = XDocument.Load(AndroidManifestPath, LoadOptions.PreserveWhitespace);
+        if (!QuestAndroidBuildChecks.ApplyLauncherSettings(manifest))
+            return;
+
+        using (var writer = XmlWriter.Create(AndroidManifestPath, new XmlWriterSettings
+        {
+            Encoding = new UTF8Encoding(false),
+            NewLineHandling = NewLineHandling.None
+        }))
+            manifest.Save(writer);
+    }
 
     private static void WriteAndroidManifestTemplate()
     {
