@@ -181,7 +181,8 @@ removed even if a later redirect returns to the original origin; equivalent
 default HTTPS ports count as the same origin. Malformed URLs and Content-Length
 values produce named, redacted refusals.
 
-The test transport callable returns a fully materialized response body. These
-checks prove accounting and policy decisions, not an in-flight memory ceiling.
-Streaming enforcement, decoded-resource limits and numeric Quest budgets still
-belong to the runtime/device work in `.2.2`.
+The Mac HTTP fixture supplies a response stream. The fetch policy checks declared
+length before reading and checks each chunk against the remaining aggregate
+budget. At the boundary it reads one extra byte to detect overflow. Redirect
+and error bodies count without being retained. Decoded-resource limits, Unity
+runtime enforcement and numeric Quest budgets remain open in `.2.2`.

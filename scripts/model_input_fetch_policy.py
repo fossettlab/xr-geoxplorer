@@ -9,6 +9,7 @@ not an unlimited download. Error text uses redacted URLs only.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from io import DEFAULT_BUFFER_SIZE, BytesIO
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 
@@ -162,7 +163,8 @@ def fetch_public_model(
     """Follow validated redirects through a supplied request callable.
 
     `request(url, headers) -> (status, headers, body)`. The callable owns TLS
-    and sockets. This function owns policy, byte counting and auth stripping.
+    and transfers ownership of the binary response stream to this function.
+    Existing byte-valued fixture responses are also accepted.
     """
     policy.check_root(url)
     policy.require_budget()
@@ -181,8 +183,19 @@ def fetch_public_model(
             headers["Authorization"] = authorization
             authorization_forwarded = authorization_forwarded or redirects > 0
         status, response_headers, body = request(current, headers)
-        declared = _content_length(response_headers, current)
-        received = policy.count_received(len(body), declared, already_received=received)
+        stream = BytesIO(body) if isinstance(body, bytes) else body
+        with stream:
+            declared = _content_length(response_headers, current)
+            policy.count_received(0, declared, already_received=received)
+            payload = bytearray()
+            while True:
+                size = min(DEFAULT_BUFFER_SIZE, policy.max_bytes - received + 1)
+                chunk = stream.read(size)
+                if not chunk:
+                    break
+                received = policy.count_received(len(chunk), None, already_received=received)
+                if status == 200:
+                    payload.extend(chunk)
         location = _header(response_headers, "Location")
         if status in {301, 302, 303, 307, 308}:
             redirects += 1
@@ -198,7 +211,7 @@ def fetch_public_model(
         return FetchResult(
             url=redact_url(current),
             status=status,
-            body=body,
+            body=bytes(payload),
             redirects=redirects,
             received=received,
             declared=declared,

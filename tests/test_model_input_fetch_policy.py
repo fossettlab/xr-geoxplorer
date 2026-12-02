@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 import http.client
 import importlib.util
 import ssl
@@ -46,8 +47,7 @@ def requester(cert: Path | None):
         try:
             connection.request("GET", parts.path or "/", headers=headers)
             response = connection.getresponse()
-            body = response.read()
-            return response.status, dict(response.getheaders()), body
+            return response.status, dict(response.getheaders()), response
         finally:
             connection.close()
 
@@ -55,6 +55,30 @@ def requester(cert: Path | None):
 
 
 class FetchPolicyTests(unittest.TestCase):
+    def test_stream_stops_at_first_excess_byte_and_closes(self) -> None:
+        class TrackingStream(BytesIO):
+            consumed = 0
+
+            def read(self, size):
+                data = super().read(size)
+                self.consumed += len(data)
+                return data
+
+        for headers, expected, code in [
+            ({"Content-Length": "100"}, 0, "declared_budget_exceeded"),
+            ({}, 5, "budget_exceeded"),
+        ]:
+            stream = TrackingStream(bytes(100))
+            with self.assertRaises(POLICY.PolicyError) as caught:
+                POLICY.fetch_public_model(
+                    "https://example.org/model.glb",
+                    POLICY.PublicModelPolicy(max_bytes=4),
+                    request=lambda *_: (200, headers, stream),
+                )
+            self.assertEqual(caught.exception.code, code)
+            self.assertEqual(stream.consumed, expected)
+            self.assertTrue(stream.closed)
+
     def test_invalid_budgets_refuse_before_request(self) -> None:
         for value in [float("nan"), float("inf"), 1.5, True, -1]:
             with self.subTest(value=value):
